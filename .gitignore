@@ -4,17 +4,42 @@
 *.mod
 *.mod.c
 *.mod.o
-*.symvers
-*.order
-.modules.*
-Module.symvers
-modules.order
 
-# Editor / OS
-*.swp
+# Kernel build system files
+modules.order
+Module.symvers
+
+# Temporary files
+*.tmp
+*.cmd
+
+# Dependency files
+*.d
+
+# Editor backup files
 *~
+*.swp
+*.swo
+
+# OS junk
 .DS_Store
 
-# Misc
-*.log
+# Screenshots / images (optional)
+Screenshot*.png
 
+# Ignore notes / local files
+cac
+theory
+linkedin_blog_post
+pseudocode
+kernel_api
+linux_kernel_contribution
+blogpost
+linkedin_post
+github_readme
+readme
+
+
+
+# Keep these files
+!upgrade
