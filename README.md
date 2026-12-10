@@ -1,6 +1,13 @@
-# Understanding `seq_file` in the Linux Kernel
 
-## 1. What Is a `/proc` File?
+# Linux Kernel Module: Memory and Per-Process RSS via /proc
+
+This repository contains a Linux kernel module that exposes system-wide memory statistics and per-process Resident Set Size (RSS) through a custom `/proc` interface.
+
+The module is intended purely for learning and exploration of Linux kernel internals, specifically memory accounting, process iteration, and `/proc` file implementation.
+
+# Part 1: Understanding seq_file in the Linux Kernel
+
+## 1. What Is a /proc File?
 
 A `/proc` file is not a normal file stored on your hard disk. It is a virtual file generated dynamically by the Linux kernel.
 
@@ -24,7 +31,7 @@ A userspace application may request only a portion of the data at a time. It may
 
 This is where the **`seq_file` interface** becomes useful.
 
-## 2. Why Do We Need `seq_file`?
+## 2. Why Do We Need seq_file?
 
 Suppose your kernel module generates the following output:
 
@@ -66,7 +73,7 @@ Without `seq_file`, you would have to implement much of this functionality yours
 
 This makes implementing `/proc` interfaces more complicated.
 
-## 3. How Does `seq_file` Solve This Problem?
+## 3. How Does seq_file Solve This Problem?
 
 The Linux kernel provides the `seq_file` interface to simplify the implementation of virtual files, particularly in `/proc`.
 
@@ -94,7 +101,7 @@ Here:
 
 You concentrate on generating the information rather than implementing the underlying read-buffer management.
 
-## 4. Important Functions Used by `seq_file`
+## 4. Important Functions Used by seq_file
 
 Some commonly used functions are:
 
@@ -107,7 +114,7 @@ Some commonly used functions are:
 | `seq_lseek()` | Handles file-position changes. |
 | `single_release()` | Releases resources associated with `single_open()`. |
 
-For example, a typical `/proc` implementation using `seq_file` looks like this:
+### Example: Implementing a /proc File Using seq_file
 
 ```c
 static int proc_show(struct seq_file *m, void *v)
@@ -160,7 +167,7 @@ Also, RSS can include shared pages, so summing the RSS values of multiple proces
 
 ## 6. Important Viva Questions
 
-### Q1. What is `seq_file` in Linux?
+### Q1. What is seq_file in Linux?
 
 **Answer:**
 
@@ -168,7 +175,7 @@ The `seq_file` interface is provided by the Linux kernel to simplify the impleme
 
 It handles output buffering, file positions, and partial reads automatically.
 
-### Q2. Why do we use `seq_file` instead of implementing `read()` manually?
+### Q2. Why do we use seq_file instead of implementing read() manually?
 
 **Answer:**
 
@@ -176,7 +183,7 @@ Without `seq_file`, we would need to manage output buffers, memory allocation, f
 
 The `seq_file` interface simplifies these operations through functions such as `single_open()`, `seq_printf()`, and `seq_read()`.
 
-### Q3. What is the purpose of `seq_printf()`?
+### Q3. What is the purpose of seq_printf()?
 
 **Answer:**
 
@@ -184,13 +191,13 @@ The `seq_file` interface simplifies these operations through functions such as `
 
 It is similar to `printf()` in userspace, but it writes into a kernel-managed sequence buffer.
 
-### Q4. What is the purpose of `seq_read()`?
+### Q4. What is the purpose of seq_read()?
 
 **Answer:**
 
 `seq_read()` handles read requests from userspace. It makes the generated sequence-file output available to userspace while managing buffering and partial reads.
 
-### Q5. What is the purpose of `single_open()`?
+### Q5. What is the purpose of single_open()?
 
 **Answer:**
 
@@ -204,7 +211,7 @@ It associates the `show` function with the sequence-file interface.
 
 RSS stands for Resident Set Size. It represents the amount of a process's memory currently resident in physical RAM.
 
-### Q7. Explain why you used `seq_file.h` in your project.
+### Q7. Explain why you used seq_file.h in your project.
 
 **Answer:**
 
@@ -252,3 +259,339 @@ Without `seq_file`, I would have needed to implement much of the buffer manageme
 `seq_read()` makes the generated information available to userspace.
 
 The `seq_file` interface takes care of the underlying buffering and partial-read management.
+
+# Part 2: Understanding the Memory and Per-Process RSS Module
+
+## 8. What This Module Does
+
+The module creates a virtual `/proc` entry at:
+
+```text
+/proc/proc_mem_info
+```
+
+### System Memory Information
+
+Reports system memory information using `si_meminfo()`:
+
+- Total RAM
+- Free RAM
+- Used RAM
+- Buffer memory
+
+### Per-Process Memory Information
+
+Iterates over processes using:
+
+```c
+for_each_process
+```
+
+Displays for each process:
+
+- PID
+- Process name (`comm`)
+- Resident Set Size (RSS) via `get_mm_rss()`
+
+Uses the `seq_file` interface for safe, scalable, multi-page output.
+
+## 9. Kernel Concepts Reinforced
+
+This module reinforces several fundamental Linux kernel concepts:
+
+- Memory tracking through `mm_struct`.
+- Why kernel threads do not have an associated `mm` structure.
+- Dynamic generation of `/proc` entries (not stored on disk).
+- Correct use of the `seq_file` API to avoid manual buffer management and support partial reads.
+- Safe iteration over the global task list.
+
+### Memory Tracking Through mm_struct
+
+Linux uses `struct mm_struct` to represent a process's memory-management information.
+
+It contains information about a process's virtual address space and memory mappings.
+
+A process's memory-management information can be accessed through its `mm` pointer.
+
+### Why Do Kernel Threads Have No mm_struct?
+
+Kernel threads generally do not have their own userspace memory address space.
+
+Therefore, their `task_struct` normally has:
+
+```c
+task->mm == NULL
+```
+
+The kernel uses `active_mm` in certain contexts, including lazy TLB handling, but this does not mean that a kernel thread owns a normal userspace address space.
+
+When examining process memory, the module must check whether `task->mm` is valid before accessing it.
+
+### Safe Process List Iteration
+
+The module uses:
+
+```c
+for_each_process(task)
+```
+
+to iterate over process leaders in the kernel's global process list.
+
+The process list can be modified concurrently. Therefore, appropriate synchronization is necessary when traversing it.
+
+The RCU read-side locking mechanism is commonly used for this purpose:
+
+```c
+rcu_read_lock();
+
+for_each_process(task) {
+    /* Inspect process information */
+}
+
+rcu_read_unlock();
+```
+
+RCU protects the reader against certain concurrent modifications and prevents relevant objects from being reclaimed during the read-side critical section.
+
+It does not freeze the process list.
+
+Also, `for_each_process()` iterates over process leaders, not every individual thread.
+
+### Understanding RSS Through get_mm_rss()
+
+The module uses:
+
+```c
+get_mm_rss(task->mm)
+```
+
+to obtain the resident page count associated with a process's memory-management structure.
+
+To convert the page count into KB:
+
+```c
+rss_kb = (get_mm_rss(task->mm) * PAGE_SIZE) / 1024;
+```
+
+RSS is not the same as the total virtual memory size of a process.
+
+Also, RSS can include shared pages, so summing the RSS values of multiple processes does not necessarily give the actual total physical memory usage.
+
+## 10. Repository Structure
+
+```text
+linux_kernel_process_03/
+|
+|-- README.md
+|-- LICENSE
+|-- .gitignore
+|
+|-- src/
+    |-- Makefile
+    |-- proc_mem_info.c
+```
+
+## 11. Build and Load
+
+### Check Kernel Version
+
+```bash
+uname -r
+```
+
+### Build
+
+```bash
+cd src
+make
+```
+
+### Insert Module
+
+```bash
+sudo insmod proc_mem_info.ko
+```
+
+### View Output
+
+```bash
+cat /proc/proc_mem_info
+```
+
+### Kernel Logs
+
+```bash
+dmesg | tail
+```
+
+### Remove Module
+
+```bash
+sudo rmmod proc_mem_info
+```
+
+After removing the module, the `/proc/proc_mem_info` entry is removed as well.
+
+## 12. Notes
+
+### Kernel Headers
+
+Kernel headers must match the running kernel.
+
+Check the running kernel version:
+
+```bash
+uname -r
+```
+
+### Secure Boot
+
+Secure Boot systems may block unsigned kernel modules.
+
+Module signing using MOK keys may be required.
+
+### Troubleshooting
+
+If module insertion fails, inspect kernel logs:
+
+```bash
+dmesg | tail -30
+```
+
+Check whether the module was built against the correct kernel headers.
+
+# Part 3: Git Repository Management
+
+## 13. Understanding .gitignore
+
+During Linux kernel module development, compilation generates intermediate files and kernel build metadata.
+
+Examples:
+
+```text
+proc_mem_info.o
+proc_mem_info.ko
+proc_mem_info.mod
+proc_mem_info.mod.c
+proc_mem_info.mod.o
+.Module.symvers.cmd
+.proc_mem_info.ko.cmd
+Module.symvers
+modules.order
+```
+
+These files are generated during compilation and can be regenerated.
+
+They generally do not need to be stored in the source-code repository.
+
+### Example .gitignore
+
+```gitignore
+# Linux kernel build files
+*.o
+*.ko
+*.mod
+*.mod.c
+*.mod.o
+*.cmd
+*.symvers
+Module.symvers
+modules.order
+
+# Generated directories
+.tmp_versions/
+
+# Editor and operating system metadata
+*~
+.DS_Store
+```
+
+### Important: Does .gitignore Delete Existing Files?
+
+No.
+
+`.gitignore` does not delete files from your working directory.
+
+It also does not automatically untrack files that have already been committed to Git.
+
+It prevents matching untracked files from being added to future commits.
+
+If a generated file is already tracked, you must explicitly remove it from Git tracking using:
+
+```bash
+git rm --cached filename
+```
+
+This removes the file from Git tracking while keeping the local copy.
+
+### Useful Git Commands
+
+Check repository status:
+
+```bash
+git status
+```
+
+Display ignored files:
+
+```bash
+git status --ignored
+```
+
+Check why a file is ignored:
+
+```bash
+git check-ignore -v src/.proc_mem_info.ko.cmd
+```
+
+Stage documentation files:
+
+```bash
+git add README.md .gitignore
+```
+
+Verify staged files:
+
+```bash
+git diff --cached --name-only
+```
+
+Commit changes:
+
+```bash
+git commit -m "Update documentation and gitignore"
+```
+
+Push changes:
+
+```bash
+git push origin main
+```
+
+# Part 4: Project Summary
+
+## 14. Learning Objectives
+
+After exploring this project, you should understand:
+
+1. How Linux exposes kernel-generated information through `/proc`.
+2. How `si_meminfo()` provides system memory statistics.
+3. How `task_struct` represents a process.
+4. The role of `mm_struct` in process memory management.
+5. Why kernel threads generally do not have their own `mm_struct`.
+6. How `get_mm_rss()` provides resident page information.
+7. How `for_each_process()` traverses process leaders.
+8. Why RCU synchronization matters during process-list traversal.
+9. How `seq_file` simplifies virtual-file implementation.
+10. How to build, insert, inspect, and remove a Linux kernel module.
+
+## 15. Disclaimer
+
+This module is for educational purposes only.
+
+Do not use it on production systems.
+
+## 16. Author
+
+**Amit Joshi**
+
